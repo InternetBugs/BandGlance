@@ -6,8 +6,8 @@ import android.os.Looper;
 import android.util.Log;
 import android.view.ViewGroup;
 
-import java.lang.reflect.Method;
 import java.lang.ref.WeakReference;
+import java.lang.reflect.Method;
 
 import io.github.libxposed.api.XposedInterface;
 import io.github.libxposed.api.XposedModule;
@@ -27,7 +27,8 @@ public final class BandGlanceModule extends XposedModule {
 
     @Override public void onPackageReady(PackageReadyParam param) {
         if (!param.isFirstPackage()) return;
-        if (process == null || !process.startsWith(param.getPackageName() + ":")) return;
+        if (!(GlanceChannel.HEALTH + ":device").equals(process)
+                && !(GlanceChannel.MILINK + ":ui").equals(process)) return;
         hostLoader = param.getClassLoader();
         install();
     }
@@ -104,7 +105,8 @@ public final class BandGlanceModule extends XposedModule {
         hostLoader = (ClassLoader) state[0];
         healthApp = (Application) state[1];
         ViewGroup card = (ViewGroup) state[2];
-        if (hostLoader == null) return;
+        if (hostLoader == null || (!(GlanceChannel.HEALTH + ":device").equals(process)
+                && !(GlanceChannel.MILINK + ":ui").equals(process))) return;
         new Handler(Looper.getMainLooper()).post(() -> {
             if (retiring) return;
             install();

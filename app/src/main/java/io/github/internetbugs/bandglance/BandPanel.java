@@ -17,10 +17,15 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Locale;
+import java.util.Set;
+import java.util.WeakHashMap;
 
 final class BandPanel extends BroadcastReceiver implements View.OnAttachStateChangeListener,
         ViewTreeObserver.OnPreDrawListener {
+    private static final Set<BandPanel> panels = Collections.newSetFromMap(new WeakHashMap<>());
     private final ImageView picture;
     private final MetricsView metrics;
     private final int originalHeight;
@@ -31,14 +36,13 @@ final class BandPanel extends BroadcastReceiver implements View.OnAttachStateCha
     private long request;
     private LocalDate day;
     private int retries;
-    private static final java.util.Set<BandPanel> panels =
-            java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>());
 
     static void bind(ViewGroup card) {
         try {
+            View image = find(card, "device_item");
             BandPanel panel = null;
             for (BandPanel candidate : panels) {
-                if (candidate.picture == find(card, "device_item")) {
+                if (candidate.picture == image) {
                     panel = candidate;
                     break;
                 }
@@ -52,7 +56,6 @@ final class BandPanel extends BroadcastReceiver implements View.OnAttachStateCha
                 panel.refresh();
                 return;
             }
-            View image = find(card, "device_item");
             if (!(image instanceof ImageView picture) || !(image.getParent() instanceof LinearLayout host)
                     || host.getOrientation() != LinearLayout.VERTICAL || image.getLayoutParams().height <= 0) return;
             new BandPanel(picture, host);
@@ -122,7 +125,8 @@ final class BandPanel extends BroadcastReceiver implements View.OnAttachStateCha
     }
 
     @Override public boolean onPreDraw() {
-        refresh();
+        // Avoid cross-process lock checks on every frame of the panel animation.
+        if (picture.isShown() != visible) refresh();
         return true;
     }
 
@@ -131,6 +135,7 @@ final class BandPanel extends BroadcastReceiver implements View.OnAttachStateCha
         if (!picture.isShown() || !unlocked(app)) {
             hide();
         } else if (!visible || !LocalDate.now().equals(day)) {
+            metrics.removeCallbacks(retry);
             visible = true;
             day = LocalDate.now();
             metrics.show(null);
@@ -193,6 +198,6 @@ final class BandPanel extends BroadcastReceiver implements View.OnAttachStateCha
     }
 
     static void removeAll() {
-        for (BandPanel panel : new java.util.ArrayList<>(panels)) panel.remove();
+        for (BandPanel panel : new ArrayList<>(panels)) panel.remove();
     }
 }

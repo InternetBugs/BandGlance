@@ -22,27 +22,14 @@ public class HealthDataTest {
     private final LocalDate day = LocalDate.of(2026, 12, 21);
     private final long midnight = day.atStartOfDay(zone).toEpochSecond();
 
-    @Test public void homeKeepsPersonalGoalsAndSeparatesActivityCount() {
-        Stats s = HomeMetrics.parse("健康 卡路里 286 /500千卡 步数 2,629 /6000步 活动时长 14 /30分钟 活动次数 4 次 今日健康", false);
-        assertEquals(286, s.get(CALORIES));
-        assertEquals(500, s.get(CALORIE_GOAL));
-        assertEquals(2629, s.get(STEPS));
-        assertEquals(6000, s.get(STEP_GOAL));
-        assertEquals(14, s.get(MINUTES));
-        assertEquals(30, s.get(MINUTE_GOAL));
-        assertEquals(4, s.get(COUNT));
-        assertEquals(-1, s.get(SLEEP));
-    }
-
-    @Test public void widgetAndEmptyGoals() {
-        assertNull(HomeMetrics.parse("首页 2026/12/21 睡眠 8小时", false));
-        assertNull(HomeMetrics.parse("2026/12/21", true));
-        Stats widget = HomeMetrics.parse("7 /500 180/8000 0 /40", true);
-        assertEquals(0, widget.get(MINUTES));
-        assertEquals(8000, widget.get(STEP_GOAL));
-        Stats partial = HomeMetrics.parse("卡路里 0 步数 0 活动时长 0", false);
+    @Test public void zerosAndMissingGoalsSurviveTransfer() throws Exception {
+        Stats s = new Stats(LocalDate.now());
+        HealthRecords.activity(s, new JSONObject("{\"steps\":0,\"calories\":0,\"active_minutes\":0}"));
+        Stats partial = Stats.today(s.pack());
         assertEquals(0, partial.get(STEPS));
         assertEquals(-1, partial.get(STEP_GOAL));
+        assertEquals(-1, partial.get(SLEEP));
+        assertEquals(-1, partial.get(COUNT));
     }
 
     @Test public void longSleepUsesWakeDateAndExcludesNaps() throws Exception {
@@ -77,7 +64,9 @@ public class HealthDataTest {
             assertEquals(2629, stats.get(STEPS));
             assertEquals(6000, stats.get(STEP_GOAL));
             assertEquals(500, stats.get(CALORIE_GOAL));
+            assertEquals(286, stats.get(CALORIES));
             assertEquals(14, stats.get(MINUTES));
+            assertEquals(30, stats.get(MINUTE_GOAL));
             assertEquals(4, stats.get(COUNT));
             assertEquals(452, stats.get(SLEEP));
         }
