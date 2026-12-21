@@ -1,0 +1,117 @@
+name: Sync Xposed release
+
+on:
+  release:
+    types: [released]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published BandGlance tag
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sync-xposed
+  queue: max
+
+jobs:
+  sync:
+    if: github.repository == 'InternetBugs/BandGlance'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      TARGET: Xposed-Modules-Repo/io.github.internetbugs.bandglance
+    steps:
+      - name: Verify the published APK and read its version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          encoded_tag=$(jq -rn --arg tag "$SOURCE_TAG" '$tag | @uri')
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$encoded_tag" > source.json
+          jq -e '(.draft or .prerelease) | not' source.json > /dev/null
+          jq -rj '.body // ""' source.json > notes.md
+          jq '[.assets[] | select(.name | endswith(".apk"))]' source.json > apks.json
+          if ! jq -e 'length == 1 and .[0].state == "uploaded"' apks.json > /dev/null; then
+            echo "::error::Attach one signed APK to the release and rerun this workflow."
+            exit 1
+          fi
+
+          asset_id=$(jq -r '.[0].id' apks.json)
+          apk=$(jq -er '.[0].name | select(test("^[A-Za-z0-9][A-Za-z0-9_.+-]*[.]apk$"))' apks.json)
+          gh api "repos/$GITHUB_REPOSITORY/releases/assets/$asset_id" -H 'Accept: application/octet-stream' > "$apk"
+          digest="sha256:$(sha256sum "$apk" | cut -d ' ' -f 1)"
+          jq -e --arg digest "$digest" '.[0].digest == $digest' apks.json > /dev/null
+
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          "$tools/apksigner" verify "$apk"
+          "$tools/aapt2" dump badging "$apk" > badging.txt
+          pattern="^package: name='([^']+)' versionCode='([0-9]+)' versionName='([a-zA-Z0-9._+-]+)'"
+          if [[ ! $(head -n 1 badging.txt) =~ $pattern ]]; then
+            echo "::error::Cannot read the APK version."
+            exit 1
+          fi
+          package=${BASH_REMATCH[1]}
+          code=${BASH_REMATCH[2]}
+          version=${BASH_REMATCH[3]}
+          if [[ "$package" != "${TARGET#*/}" || "${SOURCE_TAG#v}" != "$version" ]]; then
+            echo "::error::APK package or version does not match the target repository and source tag."
+            exit 1
+          fi
+          echo "Verified $apk for $package ($code-$version)"
+          echo "APK=$apk" >> "$GITHUB_ENV"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "CODE=$code" >> "$GITHUB_ENV"
+          echo "DIGEST=$digest" >> "$GITHUB_ENV"
+
+      - name: Publish the APK and release notes to Xposed
+        env:
+          GH_TOKEN: ${{ secrets.XPOSED_REPO_TOKEN || github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="$CODE-$VERSION"
+          can_publish=$(gh api "repos/$TARGET" --jq '.permissions.push')
+          if [[ "$can_publish" != true ]]; then
+            echo "::warning::Set XPOSED_REPO_TOKEN with write access to $TARGET to publish new releases."
+          fi
+          gh api "repos/$TARGET/releases?per_page=100" --paginate --slurp | jq 'flatten' > releases.json
+          jq --arg tag "$tag" 'map(select(.tag_name == $tag)) | first' releases.json > existing.json
+
+          if jq -e '. != null and (.draft | not)' existing.json > /dev/null; then
+            if jq -e --arg digest "$DIGEST" 'any(.assets[]; .digest == $digest)' existing.json > /dev/null; then
+              echo "$tag already contains the published APK."
+              exit 0
+            fi
+            echo "::error::$tag already exists with different contents."
+            exit 1
+          fi
+
+          if [[ "$can_publish" != true ]]; then
+            exit 1
+          fi
+          if jq -e --argjson code "$CODE" 'any(.[] | select(.draft | not) | .tag_name |
+            capture("^(?<code>[0-9]+)-").code | tonumber; . >= $code)' releases.json > /dev/null; then
+            echo "::error::The APK versionCode must increase for a new Xposed release."
+            exit 1
+          fi
+
+          if jq -e '.draft' existing.json > /dev/null; then
+            # Resume an interrupted upload only if the draft matches this release.
+            jq -e --arg version "$VERSION" --rawfile notes notes.md '
+              .name == $version and (.body // "") == $notes and (.prerelease | not)
+            ' existing.json > /dev/null
+            if jq -e '.assets | length == 0' existing.json > /dev/null; then
+              gh release upload "$tag" "$APK" --repo "$TARGET"
+            else
+              jq -e --arg digest "$DIGEST" '.assets | length == 1 and .[0].digest == $digest' existing.json > /dev/null
+            fi
+            gh release edit "$tag" --repo "$TARGET" --draft=false --latest
+          else
+            gh release create "$tag" "$APK" --repo "$TARGET" --title "$VERSION" --notes-file notes.md --latest
+          fi
