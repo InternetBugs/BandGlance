@@ -21,7 +21,6 @@ import java.util.Locale;
 
 final class BandPanel extends BroadcastReceiver implements View.OnAttachStateChangeListener,
         ViewTreeObserver.OnPreDrawListener {
-    private static final String PANEL_TAG = "io.github.internetbugs.bandglance.panel";
     private final ImageView picture;
     private final MetricsView metrics;
     private final int originalHeight;
@@ -37,8 +36,13 @@ final class BandPanel extends BroadcastReceiver implements View.OnAttachStateCha
 
     static void bind(ViewGroup card) {
         try {
-            View existing = card.findViewWithTag(PANEL_TAG);
-            BandPanel panel = existing == null ? null : (BandPanel) existing.getTag(android.R.id.custom);
+            BandPanel panel = null;
+            for (BandPanel candidate : panels) {
+                if (candidate.picture == find(card, "device_item")) {
+                    panel = candidate;
+                    break;
+                }
+            }
             boolean portrait = card.getResources().getConfiguration().orientation != Configuration.ORIENTATION_LANDSCAPE;
             if (!portrait || !isBand(card)) {
                 if (panel != null) panel.remove();
@@ -53,7 +57,7 @@ final class BandPanel extends BroadcastReceiver implements View.OnAttachStateCha
                     || host.getOrientation() != LinearLayout.VERTICAL || image.getLayoutParams().height <= 0) return;
             new BandPanel(picture, host);
         } catch (RuntimeException | LinkageError error) {
-            Log.w(TAG, "Card binding failed: " + error.getClass().getSimpleName());
+            Log.w(TAG, "Card binding failed", error);
         }
     }
 
@@ -86,8 +90,6 @@ final class BandPanel extends BroadcastReceiver implements View.OnAttachStateCha
         TextView name = (TextView) find(host, "device_name");
         boolean dark = name == null || android.graphics.Color.valueOf(name.getCurrentTextColor()).luminance() > 0.45;
         metrics = new MetricsView(host.getContext(), dark);
-        metrics.setTag(PANEL_TAG);
-        metrics.setTag(android.R.id.custom, this);
         metrics.setVisibility(View.GONE);
         metrics.addOnAttachStateChangeListener(this);
         host.addView(metrics, host.indexOfChild(picture) + 1,
