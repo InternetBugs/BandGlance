@@ -1,10 +1,13 @@
 package io.github.internetbugs.bandglance;
 
 import android.app.Application;
+import android.content.Context;
+import android.content.Intent;
+import android.net.Uri;
+import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
-import android.view.View;
 import android.view.ViewGroup;
 
 import java.lang.ref.WeakReference;
@@ -21,7 +24,10 @@ public final class BandGlanceModule extends XposedModule {
     private volatile boolean retiring;
     private Runnable stopHealth;
     private static final String CARD = "com.miui.circulate.world.watch.WatchControlView";
-    private static final String SYNERGY = "com.miui.circulate.world.sticker.ui.SynergyView";
+    private static final String INTENT_HELPER = "com.mi.health.router.business.IntentHelper";
+    private static final String HEALTH_UTIL = "com.xiaomi.fitness.util.HealthUtil";
+    private static final String APP_UTIL = "com.xiaomi.fitness.common.utils.AppUtil";
+    private static final String MH_STRENGTH = "com.xiaomi.fitness.health.mhintensity.MHStrengthFragment";
 
     @Override public void onModuleLoaded(ModuleLoadedParam param) {
         process = param.getProcessName();
@@ -29,10 +35,15 @@ public final class BandGlanceModule extends XposedModule {
 
     @Override public void onPackageReady(PackageReadyParam param) {
         if (!param.isFirstPackage()) return;
-        if (!(GlanceChannel.HEALTH + ":device").equals(process)
-                && !(GlanceChannel.MILINK + ":ui").equals(process)) return;
+        if (!supportedProcess(process)) return;
         hostLoader = param.getClassLoader();
         install();
+    }
+
+    private static boolean supportedProcess(String name) {
+        return (GlanceChannel.HEALTH + ":device").equals(name)
+                || GlanceChannel.HEALTH.equals(name)
+                || (GlanceChannel.MILINK + ":ui").equals(name);
     }
 
     private void install() {
@@ -52,6 +63,21 @@ public final class BandGlanceModule extends XposedModule {
                             return result;
                         });
                 Log.i(GlanceChannel.TAG, "Mi Fitness device hook ready");
+            }
+            if (GlanceChannel.HEALTH.equals(process)) {
+                Class<?> helper = hostLoader.loadClass(INTENT_HELPER);
+                hook(helper.getDeclaredMethod("getFitnessIntentByAction", String.class, Intent.class))
+                        .setId("health-route")
+                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                        .intercept(chain -> {
+                            if (!retiring) {
+                                Intent raw = (Intent) chain.getArg(1);
+                                Intent routed = activeMinutesIntent(raw);
+                                if (routed != null) return routed;
+                            }
+                            return chain.proceed();
+                        });
+                Log.i(GlanceChannel.TAG, "Mi Fitness route hook ready");
             }
             if ((GlanceChannel.MILINK + ":ui").equals(process)) {
                 Class<?> card = hostLoader.loadClass(CARD);
@@ -75,24 +101,36 @@ public final class BandGlanceModule extends XposedModule {
                             });
                 } catch (NoSuchMethodException ignored) {
                 }
-                try {
-                    Class<?> synergy = hostLoader.loadClass(SYNERGY);
-                    hook(synergy.getDeclaredMethod("k", int.class))
-                            .setId("synergy-material")
-                            .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                            .intercept(chain -> {
-                                View view = (View) chain.getThisObject();
-                                int style = (Integer) chain.getArg(0);
-                                if (!retiring && BandPanel.suppressSynergyIdle(view, style, hostLoader)) return null;
-                                return chain.proceed();
-                            });
-                } catch (ReflectiveOperationException ignored) {
-                }
                 Log.i(GlanceChannel.TAG, "MiLink watch card hook ready");
             }
         } catch (ReflectiveOperationException | RuntimeException | LinkageError error) {
             log(Log.WARN, GlanceChannel.TAG, "Unsupported " + process, error);
         }
+    }
+
+    private Intent activeMinutesIntent(Intent raw) {
+        if (raw == null) return null;
+        Uri data = raw.getData();
+        String target = data == null ? null : data.getQueryParameter(BandPanel.QUERY_BANDGLANCE);
+        if (!BandPanel.TARGET_ACTIVE_MINUTES.equals(target)) return null;
+        try {
+            Class<?> appUtil = hostLoader.loadClass(APP_UTIL);
+            Context app = (Context) appUtil.getDeclaredMethod("getApp").invoke(null);
+            Class<?> fragment = hostLoader.loadClass(MH_STRENGTH);
+            Class<?> healthUtil = hostLoader.loadClass(HEALTH_UTIL);
+            Method gotoPage = healthUtil.getDeclaredMethod("gotoPageIntent", Context.class, Class.class, Bundle.class);
+            gotoPage.setAccessible(true);
+            Object instance = null;
+            try {
+                instance = healthUtil.getDeclaredField("INSTANCE").get(null);
+            } catch (NoSuchFieldException ignored) {
+            }
+            Object result = gotoPage.invoke(instance, app, fragment, new Bundle());
+            if (result instanceof Intent intent) return intent;
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError error) {
+            Log.w(GlanceChannel.TAG, "Active minutes route fallback to rainbow", error);
+        }
+        return null;
     }
 
     private void startHealth(Application app) {
@@ -131,8 +169,7 @@ public final class BandGlanceModule extends XposedModule {
         hostLoader = (ClassLoader) state[0];
         healthApp = (Application) state[1];
         ViewGroup card = (ViewGroup) state[2];
-        if (hostLoader == null || (!(GlanceChannel.HEALTH + ":device").equals(process)
-                && !(GlanceChannel.MILINK + ":ui").equals(process))) return;
+        if (hostLoader == null || !supportedProcess(process)) return;
         new Handler(Looper.getMainLooper()).post(() -> {
             if (retiring) return;
             install();

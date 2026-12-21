@@ -64,40 +64,35 @@
 
             <ImageView
                 android:layout_width="match_parent"
-                android:layout_height="76dp"
-                android:layout_marginTop="6dp"
+                android:layout_height="68dp"
+                android:layout_marginTop="4dp"
                 android:layout_marginBottom="10dp"
                 android:importantForAccessibility="no"
                 android:src="@drawable/band" />
 
             <LinearLayout
-                android:id="@+id/sample_unified"
+                android:id="@+id/sample_cards"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginHorizontal="16dp"
-                android:background="@drawable/sample_unified_card"
                 android:orientation="vertical">
-
-                <View
-                    android:layout_width="match_parent"
-                    android:layout_height="1dp"
-                    android:layout_marginHorizontal="16dp"
-                    android:background="#1AFFFFFF" />
 
                 <LinearLayout
                     android:layout_width="match_parent"
-                    android:layout_height="56dp"
+                    android:layout_height="68dp"
+                    android:layout_marginHorizontal="16dp"
+                    android:layout_marginTop="8dp"
+                    android:background="@drawable/sample_unified_card"
                     android:gravity="center_vertical"
                     android:paddingHorizontal="16dp">
                     <View
-                        android:layout_width="32dp"
-                        android:layout_height="32dp"
+                        android:layout_width="36dp"
+                        android:layout_height="36dp"
                         android:background="@drawable/number" />
                     <TextView
                         style="@style/PreviewText"
                         android:layout_marginStart="12dp"
                         android:text="查找手环"
-                        android:textSize="15sp"
+                        android:textSize="16sp"
                         android:fontFamily="sans-serif-medium"
                         android:textColor="#F5FFFFFF" />
                 </LinearLayout>
@@ -127,7 +122,7 @@
             <TextView style="@style/StepNumber" android:text="3" />
             <TextView
                 style="@style/PreviewText"
-                android:text="解锁手机，在融合设备中心点开手环卡片。未同步的项目会显示「—」。" />
+                android:text="解锁手机，在融合设备中心点开手环卡片。点击任意指标卡片可直达小米运动健康对应详情页。" />
         </LinearLayout>
 
         <Button

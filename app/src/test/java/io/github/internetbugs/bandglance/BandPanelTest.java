@@ -6,12 +6,9 @@ import static org.robolectric.Shadows.shadowOf;
 import android.app.Activity;
 import android.app.KeyguardManager;
 import android.content.Intent;
-import android.graphics.drawable.ColorDrawable;
 import android.view.View;
-import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
-import android.widget.TextView;
 
 import org.junit.After;
 import org.junit.Before;
@@ -31,8 +28,6 @@ public class BandPanelTest {
     private LinearLayout titleHost;
     private ImageView image;
     private LinearLayout ringing;
-    private FrameLayout ringingCard;
-    private LinearLayout ringingContainer;
     private KeyguardManager keyguard;
 
     @Before public void openPanel() {
@@ -52,16 +47,7 @@ public class BandPanelTest {
 
         ringing = new LinearLayout(activity);
         ringing.setOrientation(LinearLayout.VERTICAL);
-        ringingCard = new FrameLayout(activity);
-        LinearLayout.LayoutParams cardParams = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, 68);
-        cardParams.setMarginStart(16);
-        cardParams.setMarginEnd(16);
-        ringingContainer = new LinearLayout(activity);
-        ringingContainer.setBackground(new ColorDrawable(0x20ffffff));
-        ringingCard.addView(ringingContainer);
-        ringing.addView(ringingCard, cardParams);
-        root.addView(ringing);
+        root.addView(ringing, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 68));
 
         activity.setContentView(root);
     }
@@ -75,7 +61,8 @@ public class BandPanelTest {
         for (int i = 0; i < 3; i++) {
             BandPanel panel = new BandPanel(image, titleHost);
             assertEquals(2, titleHost.getChildCount());
-            assertEquals(View.VISIBLE, panel.unifiedCard().getVisibility());
+            assertEquals(View.VISIBLE, panel.metricsView().getVisibility());
+            assertEquals(5, panel.metricsView().cardViews().length);
             assertTrue(image.getLayoutParams().height < 180);
             BandPanel.removeAll();
             assertEquals(1, titleHost.getChildCount());
@@ -83,14 +70,13 @@ public class BandPanelTest {
         }
     }
 
-    @Test public void fusesWithFindBandCardAndRestoresOnLockAndHotReload() {
+    @Test public void mountsFiveStandaloneCardButtonsAboveFindBandAndHidesOnLock() {
         for (int i = 0; i < 2; i++) {
             BandPanel panel = new BandPanel(root, image, titleHost, ringing, null);
-            LinearLayout unified = panel.unifiedCard();
-            assertSame(root, unified.getParent());
-            assertSame(unified, ringing.getParent());
-            assertTrue(BandPanel.suppressSynergyIdle(ringing, 2, null));
-            assertFalse(BandPanel.suppressSynergyIdle(ringing, 3, null));
+            MetricsView metrics = panel.metricsView();
+            assertSame(root, metrics.getParent());
+            assertSame(root, ringing.getParent());
+            assertEquals(root.indexOfChild(ringing) - 1, root.indexOfChild(metrics));
 
             Stats values = new Stats(LocalDate.now());
             values.put(Stats.Field.CALORIES, 300);
@@ -99,48 +85,67 @@ public class BandPanelTest {
             values.put(Stats.Field.STEP_GOAL, 6000);
             values.put(Stats.Field.COUNT, 4);
             values.put(Stats.Field.SLEEP, 385);
-            panel.metricsView().show(values);
-            assertEquals("6小时25分", panel.metricsView().sleepText().toString());
-            assertEquals("4 次", panel.metricsView().countText().toString());
-            assertEquals(0.6f, panel.metricsView().progress(0), 0.001f);
-            assertEquals(1.0f, panel.metricsView().progress(1), 0.001f);
-            assertEquals(0.0f, panel.metricsView().progress(2), 0.001f);
+            metrics.show(values);
+            assertEquals("6小时25分", metrics.sleepText().toString());
+            assertEquals("4 次", metrics.countText().toString());
+            assertEquals(0.6f, metrics.progress(0), 0.001f);
+            assertEquals(1.0f, metrics.progress(1), 0.001f);
+            assertEquals(0.0f, metrics.progress(2), 0.001f);
 
-            // Locking hides metrics and restores Find Band back into root.
+            // Clicking each card launches the matching Mi Fitness detail route.
+            metrics.cardViews()[0].performClick();
+            Intent launched = shadowOf(activity).getNextStartedActivity();
+            assertNotNull(launched);
+            assertEquals(GlanceChannel.HEALTH, launched.getPackage());
+            assertEquals("mi.fitness://localhost/d?action=CALORIES", launched.getDataString());
+
+            // Locking hides cards without mutating parent mid-detach and leaves Find Band untouched.
             shadowOf(keyguard).setKeyguardLocked(true);
             panel.onReceive(activity, new Intent(Intent.ACTION_SCREEN_OFF));
-            assertNull(unified.getParent());
+            assertEquals(View.GONE, metrics.getVisibility());
             assertSame(root, ringing.getParent());
             assertEquals(180, image.getLayoutParams().height);
-            assertEquals("—", panel.metricsView().sleepText().toString());
-            assertFalse(BandPanel.suppressSynergyIdle(ringing, 2, null));
+            assertEquals("—", metrics.sleepText().toString());
 
-            // Unlocking re-fuses cleanly without stale numbers.
+            // Unlocking shows cards cleanly without stale numbers.
             shadowOf(keyguard).setKeyguardLocked(false);
             panel.onReceive(activity, new Intent(Intent.ACTION_USER_PRESENT));
-            assertSame(root, unified.getParent());
-            assertSame(unified, ringing.getParent());
-            assertEquals("—", panel.metricsView().sleepText().toString());
+            assertEquals(View.VISIBLE, metrics.getVisibility());
+            assertEquals("—", metrics.sleepText().toString());
 
             BandPanel.removeAll();
-            assertNull(unified.getParent());
+            assertNull(metrics.getParent());
             assertSame(root, ringing.getParent());
             assertEquals(180, image.getLayoutParams().height);
         }
     }
 
-    @Test public void initiallyLockedPanelHasNoNumbersAndStaysUnfused() {
-        shadowOf(keyguard).setIsDeviceLocked(true);
+    @Test public void detailIntentsCoverAllFiveMetrics() {
+        assertEquals("mi.fitness://localhost/d?action=CALORIES",
+                BandPanel.detailIntent(MetricsView.Metric.CALORIES).getDataString());
+        assertEquals("mi.fitness://localhost/d?action=STEPS",
+                BandPanel.detailIntent(MetricsView.Metric.STEPS).getDataString());
+        assertEquals("mi.fitness://localhost/d?action=rainbow&bandglance=active_minutes",
+                BandPanel.detailIntent(MetricsView.Metric.ACTIVE_MINUTES).getDataString());
+        assertEquals("mi.fitness://localhost/d?action=STAND_HOME",
+                BandPanel.detailIntent(MetricsView.Metric.ACTIVE_COUNT).getDataString());
+        assertEquals("mi.fitness://localhost/d?action=SLEEP_HOME",
+                BandPanel.detailIntent(MetricsView.Metric.SLEEP).getDataString());
+    }
+
+    @Test public void detachingRootDoesNotCrashParentDispatch() {
         BandPanel panel = new BandPanel(root, image, titleHost, ringing, null);
-        assertNull(panel.unifiedCard().getParent());
-        assertSame(root, ringing.getParent());
+        assertEquals(View.VISIBLE, panel.metricsView().getVisibility());
+        activity.setContentView(new View(activity));
+        assertEquals(View.GONE, panel.metricsView().getVisibility());
         assertEquals(180, image.getLayoutParams().height);
     }
 
-    @Test public void portraitHeightExpandsOnlyWhenUnlockedForBand() {
-        TextView name = new TextView(activity);
-        name.setText("小米手环10 NFC版");
-        // Test BandPanel.isBand fallback isn't triggered without resource id; ensure non-band stays unchanged.
-        assertEquals(413, BandPanel.expandHeight(root, 413));
+    @Test public void initiallyLockedPanelHasNoCards() {
+        shadowOf(keyguard).setIsDeviceLocked(true);
+        BandPanel panel = new BandPanel(root, image, titleHost, ringing, null);
+        assertNull(panel.metricsView().getParent());
+        assertSame(root, ringing.getParent());
+        assertEquals(180, image.getLayoutParams().height);
     }
 }

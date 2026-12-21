@@ -9,19 +9,18 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.res.Configuration;
-import android.graphics.Outline;
 import android.graphics.drawable.Drawable;
-import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
 import android.os.SystemClock;
 import android.util.Log;
 import android.view.View;
 import android.view.ViewGroup;
-import android.view.ViewOutlineProvider;
 import android.view.ViewTreeObserver;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.time.LocalDate;
 import java.util.ArrayList;
@@ -32,45 +31,30 @@ import java.util.Set;
 import java.util.WeakHashMap;
 
 final class BandPanel extends BroadcastReceiver implements View.OnAttachStateChangeListener,
-        ViewTreeObserver.OnPreDrawListener {
+        ViewTreeObserver.OnPreDrawListener, MetricsView.Listener {
     private static final int MATERIAL_PANEL_IDLE = 2;
-    private static final int EXPAND_DP = 132;
-    private static final int EXPANDED_PICTURE_SHRINK_DP = 92;
-    private static final int COMPACT_METRICS_DP = 116;
+    private static final int EXPAND_DP = 276;
+    private static final int EXPANDED_PICTURE_SHRINK_DP = 104;
+    private static final int COMPACT_PICTURE_SHRINK_DP = 116;
+
+    static final String QUERY_BANDGLANCE = "bandglance";
+    static final String TARGET_ACTIVE_MINUTES = "active_minutes";
 
     private static final Set<BandPanel> panels = Collections.newSetFromMap(new WeakHashMap<>());
     private static final Map<ViewGroup, Integer> expandedCards = new WeakHashMap<>();
-    private static final Set<View> fusedSynergy = Collections.newSetFromMap(new WeakHashMap<>());
 
     private final ViewGroup card;
     private final ImageView picture;
     private final LinearLayout pictureHost;
     private final ViewGroup ringing;
-    private final View ringingCard;
-    private final View ringingContainer;
     private final ClassLoader hostLoader;
-    private final LinearLayout unifiedCard;
     private final MetricsView metrics;
-    private final View divider;
     private final int originalHeight;
-    private final float cornerRadius;
-    private final int sideMargin;
-    private final boolean dark;
     private final Context app;
-
-    // Saved original SynergyView state for lossless lock-screen / hot-reload restoration.
-    private ViewGroup ringingOriginalParent;
-    private ViewGroup.LayoutParams ringingOriginalParams;
-    private int savedCardMarginStart;
-    private int savedCardMarginEnd;
-    private float savedCardRadius = -1f;
-    private Drawable savedContainerBg;
-    private ViewOutlineProvider savedContainerOutline;
-    private boolean savedContainerClip;
 
     private boolean active;
     private boolean visible;
-    private boolean fused;
+    private boolean mounted;
     private long request;
     private LocalDate day;
     private int retries;
@@ -119,14 +103,18 @@ final class BandPanel extends BroadcastReceiver implements View.OnAttachStateCha
         return baseHeight;
     }
 
-    static boolean suppressSynergyIdle(View synergyView, int style, ClassLoader hostLoader) {
-        if (style != MATERIAL_PANEL_IDLE || !fusedSynergy.contains(synergyView)) return false;
-        View container = find(synergyView, "item_container");
-        if (container != null) {
-            clearMaterial(container, hostLoader);
-            container.setBackground(null);
-        }
-        return true;
+    static Intent detailIntent(MetricsView.Metric metric) {
+        String uri = switch (metric) {
+            case CALORIES -> "mi.fitness://localhost/d?action=CALORIES";
+            case STEPS -> "mi.fitness://localhost/d?action=STEPS";
+            case ACTIVE_MINUTES -> "mi.fitness://localhost/d?action=rainbow&"
+                    + QUERY_BANDGLANCE + "=" + TARGET_ACTIVE_MINUTES;
+            case ACTIVE_COUNT -> "mi.fitness://localhost/d?action=STAND_HOME";
+            case SLEEP -> "mi.fitness://localhost/d?action=SLEEP_HOME";
+        };
+        return new Intent(Intent.ACTION_VIEW, Uri.parse(uri))
+                .setPackage(HEALTH)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
     }
 
     static boolean isBand(ViewGroup card) {
@@ -160,42 +148,62 @@ final class BandPanel extends BroadcastReceiver implements View.OnAttachStateCha
         this.picture = picture;
         this.pictureHost = pictureHost;
         this.ringing = ringing;
-        this.ringingCard = ringing == null ? null : find(ringing, "item_cardview");
-        this.ringingContainer = ringing == null ? null : find(ringing, "item_container");
         this.hostLoader = hostLoader;
         this.app = pictureHost.getContext().getApplicationContext();
         this.originalHeight = picture.getLayoutParams().height;
 
         TextView name = (TextView) find(card, "device_name");
-        this.dark = name == null || android.graphics.Color.valueOf(name.getCurrentTextColor()).luminance() > 0.45;
-        this.cornerRadius = resolveCornerRadius(pictureHost, ringingCard);
-        this.sideMargin = resolveSideMargin(pictureHost, ringingCard);
+        boolean dark = name == null || android.graphics.Color.valueOf(name.getCurrentTextColor()).luminance() > 0.45;
+        View ringingCard = ringing == null ? null : find(ringing, "item_cardview");
+        float cornerRadius = resolveCornerRadius(pictureHost, ringingCard);
+        int sideMargin = resolveSideMargin(pictureHost, ringingCard);
+        int cardHeight = resolveCardHeight(pictureHost, ringingCard);
 
-        Context context = pictureHost.getContext();
-        this.unifiedCard = new LinearLayout(context);
-        this.unifiedCard.setOrientation(LinearLayout.VERTICAL);
-        this.unifiedCard.setClipToOutline(true);
-        this.unifiedCard.setOutlineProvider(new ViewOutlineProvider() {
-            @Override public void getOutline(View view, Outline outline) {
-                outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), cornerRadius);
-            }
-        });
-
-        this.metrics = new MetricsView(context, dark);
-        this.unifiedCard.addView(this.metrics, new LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT));
-
-        this.divider = new View(context);
-        this.divider.setBackgroundColor(dark ? 0x1affffff : 0x14000000);
-        LinearLayout.LayoutParams dividerParams = new LinearLayout.LayoutParams(
-                MATCH_PARENT, Math.max(1, Math.round(0.75f * context.getResources().getDisplayMetrics().density)));
-        dividerParams.setMarginStart(dp(pictureHost, 16));
-        dividerParams.setMarginEnd(dp(pictureHost, 16));
-        this.divider.setVisibility(View.GONE);
-        this.unifiedCard.addView(this.divider, dividerParams);
+        this.metrics = new MetricsView(pictureHost.getContext(), dark, cornerRadius, sideMargin, cardHeight);
+        this.metrics.setListener(this);
 
         panels.add(this);
         picture.addOnAttachStateChangeListener(this);
         if (picture.isAttachedToWindow()) onViewAttachedToWindow(picture);
+    }
+
+    @Override public void onMetricClick(MetricsView.Metric metric) {
+        if (!active || !visible || !unlocked(app)) return;
+        try {
+            Intent intent = detailIntent(metric);
+            pictureHost.getContext().startActivity(intent);
+            dismissControlPanel();
+            Log.d(TAG, "Opened Mi Fitness page: " + metric);
+        } catch (RuntimeException error) {
+            Log.w(TAG, "Cannot open Mi Fitness page: " + metric, error);
+        }
+    }
+
+    private void dismissControlPanel() {
+        if (hostLoader == null) return;
+        try {
+            Class<?> hostClass = hostLoader.loadClass("com.milink.cardframelibrary.host.MLCardManagerHost");
+            Field singleton = hostClass.getDeclaredField("i");
+            singleton.setAccessible(true);
+            Object instance = singleton.get(null);
+            if (instance != null) {
+                Method collapse = hostClass.getDeclaredMethod("e0");
+                collapse.setAccessible(true);
+                collapse.invoke(instance);
+            }
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
+        }
+        try {
+            Field mainCardField = card.getClass().getDeclaredField("A");
+            mainCardField.setAccessible(true);
+            Object mainCard = mainCardField.get(card);
+            if (mainCard != null) {
+                Method close = mainCard.getClass().getDeclaredMethod("p");
+                close.setAccessible(true);
+                close.invoke(mainCard);
+            }
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
+        }
     }
 
     @Override public void onViewAttachedToWindow(View view) {
@@ -246,75 +254,58 @@ final class BandPanel extends BroadcastReceiver implements View.OnAttachStateCha
     }
 
     private void mount() {
-        if (!fused) {
-            if (ringing != null && ringing.getParent() instanceof LinearLayout contentRoot && contentRoot != unifiedCard) {
-                ringingOriginalParent = contentRoot;
-                ringingOriginalParams = ringing.getLayoutParams();
+        if (!mounted) {
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT);
+            params.bottomMargin = dp(pictureHost, 8);
+            if (ringing != null && ringing.getParent() instanceof LinearLayout contentRoot) {
                 int index = contentRoot.indexOfChild(ringing);
-                saveRingingStyling();
-
-                contentRoot.removeView(ringing);
-                LinearLayout.LayoutParams cardParams = new LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT);
-                cardParams.setMarginStart(sideMargin);
-                cardParams.setMarginEnd(sideMargin);
-                cardParams.topMargin = dp(pictureHost, 4);
-                contentRoot.addView(unifiedCard, index, cardParams);
-
-                divider.setVisibility(View.VISIBLE);
-                unifiedCard.addView(ringing, new LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT));
-                flattenRingingForUnifiedCard();
-                fusedSynergy.add(ringing);
-                applyUnifiedSurface();
-                fused = true;
-            } else if (unifiedCard.getParent() == null) {
-                LinearLayout.LayoutParams cardParams = new LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT);
-                cardParams.setMarginStart(sideMargin);
-                cardParams.setMarginEnd(sideMargin);
-                cardParams.topMargin = dp(pictureHost, 4);
-                cardParams.bottomMargin = dp(pictureHost, 8);
-                divider.setVisibility(View.GONE);
-                pictureHost.addView(unifiedCard, pictureHost.indexOfChild(picture) + 1, cardParams);
-                applyUnifiedSurface();
-                fused = true;
+                contentRoot.addView(metrics, index, params);
+            } else {
+                pictureHost.addView(metrics, pictureHost.indexOfChild(picture) + 1, params);
             }
+            mounted = true;
         }
-        unifiedCard.setVisibility(View.VISIBLE);
+        metrics.setVisibility(View.VISIBLE);
+        applyCardMaterials();
         resize(targetPictureHeight());
     }
 
     private void unmount() {
-        if (!fused) return;
-        fused = false;
-        clearMaterial(unifiedCard, hostLoader);
-        unifiedCard.setBackground(null);
+        if (!mounted) return;
+        mounted = false;
+        clearCardMaterials();
+        if (metrics.getParent() instanceof ViewGroup parent) parent.removeView(metrics);
+    }
 
-        if (ringing != null) {
-            fusedSynergy.remove(ringing);
-            if (ringing.getParent() == unifiedCard && ringingOriginalParent != null) {
-                int index = ringingOriginalParent.indexOfChild(unifiedCard);
-                unifiedCard.removeView(ringing);
-                ringingOriginalParent.removeView(unifiedCard);
-                if (index >= 0 && index <= ringingOriginalParent.getChildCount()) {
-                    ringingOriginalParent.addView(ringing, index, ringingOriginalParams);
-                } else {
-                    ringingOriginalParent.addView(ringing, ringingOriginalParams);
-                }
-            } else if (unifiedCard.getParent() instanceof ViewGroup parent) {
-                parent.removeView(unifiedCard);
+    private void applyCardMaterials() {
+        LinearLayout[] items = metrics.cardViews();
+        for (int i = 0; i < items.length; i++) {
+            LinearLayout item = items[i];
+            if (item == null) continue;
+            Drawable hostBg = loadHostDrawable(item, "circulate_option_bg");
+            if (hostBg != null) metrics.setCardBackground(i, hostBg);
+            if (!applyMaterial(item, MATERIAL_PANEL_IDLE, hostLoader)) {
+                metrics.resetCardFallback(i);
             }
-            restoreRingingStyling();
-        } else if (unifiedCard.getParent() instanceof ViewGroup parent) {
-            parent.removeView(unifiedCard);
         }
-        divider.setVisibility(View.GONE);
+    }
+
+    private void clearCardMaterials() {
+        LinearLayout[] items = metrics.cardViews();
+        for (int i = 0; i < items.length; i++) {
+            LinearLayout item = items[i];
+            if (item == null) continue;
+            clearMaterial(item, hostLoader);
+            metrics.resetCardFallback(i);
+        }
     }
 
     private int targetPictureHeight() {
         if (isExpanded()) {
             int shrink = dp(pictureHost, EXPANDED_PICTURE_SHRINK_DP);
-            return Math.max(dp(pictureHost, 72), originalHeight - shrink);
+            return Math.max(dp(pictureHost, 64), originalHeight - shrink);
         }
-        int compact = Math.min(dp(pictureHost, COMPACT_METRICS_DP), Math.round(originalHeight * 0.64f));
+        int compact = Math.min(dp(pictureHost, COMPACT_PICTURE_SHRINK_DP), Math.round(originalHeight * 0.64f));
         return Math.max(dp(pictureHost, 48), originalHeight - compact);
     }
 
@@ -326,68 +317,6 @@ final class BandPanel extends BroadcastReceiver implements View.OnAttachStateCha
         int actual = card.getHeight();
         if (actual <= 0 && card.getLayoutParams() != null) actual = card.getLayoutParams().height;
         return actual >= baseHeight + dp(card, EXPAND_DP / 2);
-    }
-
-    private void saveRingingStyling() {
-        if (ringingCard != null) {
-            if (ringingCard.getLayoutParams() instanceof ViewGroup.MarginLayoutParams lp) {
-                savedCardMarginStart = lp.getMarginStart();
-                savedCardMarginEnd = lp.getMarginEnd();
-            }
-            savedCardRadius = readCardRadius(ringingCard);
-        }
-        if (ringingContainer != null) {
-            savedContainerBg = ringingContainer.getBackground();
-            savedContainerOutline = ringingContainer.getOutlineProvider();
-            savedContainerClip = ringingContainer.getClipToOutline();
-        }
-    }
-
-    private void flattenRingingForUnifiedCard() {
-        if (ringingCard != null) {
-            if (ringingCard.getLayoutParams() instanceof ViewGroup.MarginLayoutParams lp) {
-                lp.setMarginStart(0);
-                lp.setMarginEnd(0);
-                ringingCard.setLayoutParams(lp);
-            }
-            writeCardRadius(ringingCard, 0f);
-        }
-        if (ringingContainer != null) {
-            clearMaterial(ringingContainer, hostLoader);
-            ringingContainer.setBackground(null);
-            ringingContainer.setOutlineProvider(null);
-            ringingContainer.setClipToOutline(false);
-        }
-    }
-
-    private void restoreRingingStyling() {
-        if (ringingCard != null) {
-            if (ringingCard.getLayoutParams() instanceof ViewGroup.MarginLayoutParams lp) {
-                lp.setMarginStart(savedCardMarginStart);
-                lp.setMarginEnd(savedCardMarginEnd);
-                ringingCard.setLayoutParams(lp);
-            }
-            if (savedCardRadius >= 0f) writeCardRadius(ringingCard, savedCardRadius);
-        }
-        if (ringingContainer != null) {
-            ringingContainer.setOutlineProvider(savedContainerOutline);
-            ringingContainer.setClipToOutline(savedContainerClip);
-            ringingContainer.setBackground(savedContainerBg);
-            applyMaterial(ringingContainer, MATERIAL_PANEL_IDLE, hostLoader);
-        }
-    }
-
-    private void applyUnifiedSurface() {
-        Drawable hostOptionBg = loadHostDrawable(unifiedCard, "circulate_option_bg");
-        if (hostOptionBg != null) {
-            unifiedCard.setBackground(hostOptionBg);
-        }
-        if (!applyMaterial(unifiedCard, MATERIAL_PANEL_IDLE, hostLoader)) {
-            GradientDrawable fallback = new GradientDrawable();
-            fallback.setColor(dark ? 0x38000000 : 0x10000000);
-            fallback.setCornerRadius(cornerRadius);
-            unifiedCard.setBackground(fallback);
-        }
     }
 
     private final Runnable retry = this::ask;
@@ -421,11 +350,12 @@ final class BandPanel extends BroadcastReceiver implements View.OnAttachStateCha
     }
 
     private void hide() {
-        if (!visible && !fused) return;
+        if (!visible) return;
         visible = false;
         metrics.removeCallbacks(retry);
         metrics.show(null);
-        unmount();
+        clearCardMaterials();
+        metrics.setVisibility(View.GONE);
         resize(originalHeight);
     }
 
@@ -450,20 +380,16 @@ final class BandPanel extends BroadcastReceiver implements View.OnAttachStateCha
             active = false;
         }
         hide();
+        unmount();
     }
 
     static void removeAll() {
         for (BandPanel panel : new ArrayList<>(panels)) panel.remove();
         expandedCards.clear();
-        fusedSynergy.clear();
     }
 
     MetricsView metricsView() {
         return metrics;
-    }
-
-    LinearLayout unifiedCard() {
-        return unifiedCard;
     }
 
     private static boolean applyMaterial(View view, int style, ClassLoader loader) {
@@ -502,8 +428,13 @@ final class BandPanel extends BroadcastReceiver implements View.OnAttachStateCha
     }
 
     private static float resolveCornerRadius(View host, View cardView) {
-        float fromCard = readCardRadius(cardView);
-        if (fromCard > 0f) return fromCard;
+        if (cardView != null) {
+            try {
+                Object value = cardView.getClass().getMethod("getRadius").invoke(cardView);
+                if (value instanceof Float f && f > 0f) return f;
+            } catch (ReflectiveOperationException ignored) {
+            }
+        }
         int id = host.getResources().getIdentifier("circulate_option_bg_radius", "dimen", MILINK);
         if (id != 0) return host.getResources().getDimension(id);
         return dp(host, 20);
@@ -519,22 +450,13 @@ final class BandPanel extends BroadcastReceiver implements View.OnAttachStateCha
         return dp(host, 16);
     }
 
-    private static float readCardRadius(View cardView) {
-        if (cardView == null) return -1f;
-        try {
-            Object value = cardView.getClass().getMethod("getRadius").invoke(cardView);
-            if (value instanceof Float f) return f;
-        } catch (ReflectiveOperationException ignored) {
+    private static int resolveCardHeight(View host, View cardView) {
+        if (cardView != null && cardView.getLayoutParams() != null && cardView.getLayoutParams().height > 0) {
+            return cardView.getLayoutParams().height;
         }
-        return -1f;
-    }
-
-    private static void writeCardRadius(View cardView, float radius) {
-        if (cardView == null) return;
-        try {
-            cardView.getClass().getMethod("setRadius", float.class).invoke(cardView, radius);
-        } catch (ReflectiveOperationException ignored) {
-        }
+        int id = host.getResources().getIdentifier("circulate_device_item_height", "dimen", MILINK);
+        if (id != 0) return host.getResources().getDimensionPixelSize(id);
+        return dp(host, 68);
     }
 
     private static int dp(View view, int amount) {
