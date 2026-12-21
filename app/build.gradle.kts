@@ -10,8 +10,8 @@ android {
         applicationId = "io.github.internetbugs.bandglance"
         minSdk = 34
         targetSdk = 36
-        versionCode = 3
-        versionName = "0.1.1"
+        versionCode = 4
+        versionName = "0.2.0"
     }
 
     compileOptions {

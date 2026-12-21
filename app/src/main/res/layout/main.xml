@@ -35,16 +35,17 @@
             android:id="@+id/sample"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="26dp"
+            android:layout_marginTop="24dp"
             android:background="@drawable/sample_panel"
             android:orientation="vertical"
-            android:paddingVertical="12dp">
+            android:paddingTop="14dp"
+            android:paddingBottom="16dp">
 
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:paddingHorizontal="20dp"
-                android:paddingVertical="6dp"
+                android:paddingVertical="4dp"
                 android:gravity="center_vertical">
                 <TextView
                     style="@style/PreviewText"
@@ -52,20 +53,55 @@
                     android:layout_weight="1"
                     android:text="小米手环 10 NFC 版"
                     android:textSize="17sp"
-                    android:textColor="#FFFFFF" />
+                    android:fontFamily="sans-serif-medium"
+                    android:textColor="#F5FFFFFF" />
                 <TextView
                     style="@style/PreviewText"
                     android:text="示例数据"
                     android:textColor="#ACE8D9"
                     android:textSize="12sp" />
             </LinearLayout>
+
             <ImageView
                 android:layout_width="match_parent"
-                android:layout_height="69dp"
-                android:layout_marginTop="5dp"
-                android:layout_marginBottom="8dp"
+                android:layout_height="76dp"
+                android:layout_marginTop="6dp"
+                android:layout_marginBottom="10dp"
                 android:importantForAccessibility="no"
                 android:src="@drawable/band" />
+
+            <LinearLayout
+                android:id="@+id/sample_unified"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginHorizontal="16dp"
+                android:background="@drawable/sample_unified_card"
+                android:orientation="vertical">
+
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="1dp"
+                    android:layout_marginHorizontal="16dp"
+                    android:background="#1AFFFFFF" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="56dp"
+                    android:gravity="center_vertical"
+                    android:paddingHorizontal="16dp">
+                    <View
+                        android:layout_width="32dp"
+                        android:layout_height="32dp"
+                        android:background="@drawable/number" />
+                    <TextView
+                        style="@style/PreviewText"
+                        android:layout_marginStart="12dp"
+                        android:text="查找手环"
+                        android:textSize="15sp"
+                        android:fontFamily="sans-serif-medium"
+                        android:textColor="#F5FFFFFF" />
+                </LinearLayout>
+            </LinearLayout>
         </LinearLayout>
 
         <TextView

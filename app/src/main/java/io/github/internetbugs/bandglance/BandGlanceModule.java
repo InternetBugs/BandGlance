@@ -4,6 +4,7 @@ import android.app.Application;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
+import android.view.View;
 import android.view.ViewGroup;
 
 import java.lang.ref.WeakReference;
@@ -20,6 +21,7 @@ public final class BandGlanceModule extends XposedModule {
     private volatile boolean retiring;
     private Runnable stopHealth;
     private static final String CARD = "com.miui.circulate.world.watch.WatchControlView";
+    private static final String SYNERGY = "com.miui.circulate.world.sticker.ui.SynergyView";
 
     @Override public void onModuleLoaded(ModuleLoadedParam param) {
         process = param.getProcessName();
@@ -62,6 +64,30 @@ public final class BandGlanceModule extends XposedModule {
                         watch(method);
                     }
                 }
+                try {
+                    hook(card.getDeclaredMethod("getPanelPortHeight"))
+                            .setId("band-height")
+                            .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                            .intercept(chain -> {
+                                int base = (Integer) chain.proceed();
+                                if (retiring) return base;
+                                return BandPanel.expandHeight((ViewGroup) chain.getThisObject(), base);
+                            });
+                } catch (NoSuchMethodException ignored) {
+                }
+                try {
+                    Class<?> synergy = hostLoader.loadClass(SYNERGY);
+                    hook(synergy.getDeclaredMethod("k", int.class))
+                            .setId("synergy-material")
+                            .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                            .intercept(chain -> {
+                                View view = (View) chain.getThisObject();
+                                int style = (Integer) chain.getArg(0);
+                                if (!retiring && BandPanel.suppressSynergyIdle(view, style, hostLoader)) return null;
+                                return chain.proceed();
+                            });
+                } catch (ReflectiveOperationException ignored) {
+                }
                 Log.i(GlanceChannel.TAG, "MiLink watch card hook ready");
             }
         } catch (ReflectiveOperationException | RuntimeException | LinkageError error) {
@@ -81,7 +107,7 @@ public final class BandGlanceModule extends XposedModule {
             ViewGroup card = (ViewGroup) chain.getThisObject();
             latestCard = new WeakReference<>(card);
             card.post(() -> {
-                if (!retiring && card.isAttachedToWindow()) BandPanel.bind(card);
+                if (!retiring && card.isAttachedToWindow()) BandPanel.bind(card, hostLoader);
             });
             return result;
         });
@@ -112,7 +138,7 @@ public final class BandGlanceModule extends XposedModule {
             install();
             if (card != null && card.isAttachedToWindow()) {
                 latestCard = new WeakReference<>(card);
-                BandPanel.bind(card);
+                BandPanel.bind(card, hostLoader);
             }
             Log.i(GlanceChannel.TAG, "Hot reload complete in " + process);
         });
