@@ -1,0 +1,115 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/page"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:clipToPadding="false"
+    android:fillViewport="true">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:paddingHorizontal="22dp"
+        android:paddingVertical="24dp">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical">
+            <ImageView
+                android:layout_width="46dp"
+                android:layout_height="46dp"
+                android:importantForAccessibility="no"
+                android:src="@mipmap/ic_launcher" />
+            <TextView
+                style="@style/PreviewText"
+                android:layout_marginStart="12dp"
+                android:text="@string/app_name"
+                android:textSize="28sp"
+                android:fontFamily="sans-serif-medium"
+                android:textColor="#FAFAFF" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/sample"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="26dp"
+            android:background="@drawable/sample_panel"
+            android:orientation="vertical"
+            android:paddingVertical="12dp">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:paddingHorizontal="20dp"
+                android:paddingVertical="6dp"
+                android:gravity="center_vertical">
+                <TextView
+                    style="@style/PreviewText"
+                    android:layout_width="0dp"
+                    android:layout_weight="1"
+                    android:text="小米手环 10 NFC 版"
+                    android:textSize="17sp"
+                    android:textColor="#FFFFFF" />
+                <TextView
+                    style="@style/PreviewText"
+                    android:text="示例数据"
+                    android:textColor="#ACE8D9"
+                    android:textSize="12sp" />
+            </LinearLayout>
+            <ImageView
+                android:layout_width="match_parent"
+                android:layout_height="69dp"
+                android:layout_marginTop="5dp"
+                android:layout_marginBottom="8dp"
+                android:importantForAccessibility="no"
+                android:src="@drawable/band" />
+        </LinearLayout>
+
+        <TextView
+            style="@style/PreviewText"
+            android:layout_marginTop="28dp"
+            android:text="启用手环速览"
+            android:textSize="20sp"
+            android:fontFamily="sans-serif-medium"
+            android:textColor="#FAFAFF" />
+        <LinearLayout style="@style/StepRow">
+            <TextView style="@style/StepNumber" android:text="1" />
+            <TextView
+                style="@style/PreviewText"
+                android:text="在 LSPosed 中启用 BandGlance，勾选「小米运动健康」和「设备互联」。" />
+        </LinearLayout>
+        <LinearLayout style="@style/StepRow">
+            <TextView style="@style/StepNumber" android:text="2" />
+            <TextView
+                style="@style/PreviewText"
+                android:text="首次启用后重启这两个应用，打开小米运动健康，等手环同步完成。" />
+        </LinearLayout>
+        <LinearLayout style="@style/StepRow">
+            <TextView style="@style/StepNumber" android:text="3" />
+            <TextView
+                style="@style/PreviewText"
+                android:text="解锁手机，在融合设备中心点开手环卡片。未同步的项目会显示「—」。" />
+        </LinearLayout>
+
+        <Button
+            android:id="@+id/open_manager"
+            android:layout_width="match_parent"
+            android:layout_height="56dp"
+            android:layout_marginTop="24dp"
+            android:backgroundTint="#9DE5D3"
+            android:textAllCaps="false"
+            android:textColor="#0D3029"
+            android:textSize="16sp"
+            android:text="打开 LSPosed" />
+        <Button
+            android:id="@+id/open_health"
+            style="?android:attr/borderlessButtonStyle"
+            android:layout_width="match_parent"
+            android:layout_height="52dp"
+            android:textColor="#B9DCD8"
+            android:text="打开小米运动健康" />
+    </LinearLayout>
+</ScrollView>
