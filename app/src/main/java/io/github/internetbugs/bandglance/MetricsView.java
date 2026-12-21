@@ -57,12 +57,6 @@ final class MetricsView extends LinearLayout {
     private final Typeface regularFace;
     private Listener listener;
 
-    MetricsView(Context context, boolean dark) {
-        this(context, dark, 20f * context.getResources().getDisplayMetrics().density,
-                Math.round(16 * context.getResources().getDisplayMetrics().density),
-                Math.round(68 * context.getResources().getDisplayMetrics().density));
-    }
-
     MetricsView(Context context, boolean dark, float cornerRadius, int sideMargin, int cardHeight) {
         super(context);
         this.dark = dark;
