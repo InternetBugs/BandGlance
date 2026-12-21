@@ -32,6 +32,8 @@ final class BandPanel extends BroadcastReceiver implements View.OnAttachStateCha
     private long request;
     private LocalDate day;
     private int retries;
+    private static final java.util.Set<BandPanel> panels =
+            java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>());
 
     static void bind(ViewGroup card) {
         try {
@@ -90,11 +92,17 @@ final class BandPanel extends BroadcastReceiver implements View.OnAttachStateCha
         metrics.addOnAttachStateChangeListener(this);
         host.addView(metrics, host.indexOfChild(picture) + 1,
                 new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dataHeight));
+        panels.add(this);
     }
 
     @Override public void onViewAttachedToWindow(View view) {
         try {
-            app.registerReceiver(this, new IntentFilter(RESULT), Context.RECEIVER_EXPORTED);
+            IntentFilter filter = new IntentFilter(RESULT);
+            filter.addAction(Intent.ACTION_SCREEN_OFF);
+            filter.addAction(Intent.ACTION_USER_PRESENT);
+            filter.addAction(Intent.ACTION_DATE_CHANGED);
+            filter.addAction(Intent.ACTION_TIMEZONE_CHANGED);
+            app.registerReceiver(this, filter, Context.RECEIVER_EXPORTED);
             active = true;
             view.getViewTreeObserver().addOnPreDrawListener(this);
             refresh();
@@ -146,7 +154,15 @@ final class BandPanel extends BroadcastReceiver implements View.OnAttachStateCha
     }
 
     @Override public void onReceive(Context context, Intent intent) {
-        if (!active || !visible || !RESULT.equals(intent.getAction()) || !HEALTH.equals(getSentFromPackage())
+        if (Intent.ACTION_SCREEN_OFF.equals(intent.getAction())) {
+            hide();
+            return;
+        }
+        if (!RESULT.equals(intent.getAction())) {
+            refresh();
+            return;
+        }
+        if (!active || !visible || !HEALTH.equals(getSentFromPackage())
                 || intent.getLongExtra(REQUEST_ID, 0) != request || !unlocked(app)) return;
         Stats stats = Stats.today(intent.getExtras());
         if (stats.size() > 0) metrics.removeCallbacks(retry);
@@ -170,6 +186,11 @@ final class BandPanel extends BroadcastReceiver implements View.OnAttachStateCha
     }
 
     private void remove() {
+        panels.remove(this);
         if (metrics.getParent() instanceof ViewGroup parent) parent.removeView(metrics);
+    }
+
+    static void removeAll() {
+        for (BandPanel panel : new java.util.ArrayList<>(panels)) panel.remove();
     }
 }

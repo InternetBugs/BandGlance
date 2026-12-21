@@ -10,8 +10,8 @@ android {
         applicationId = "io.github.internetbugs.bandglance"
         minSdk = 34
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0-dev"
+        versionCode = 2
+        versionName = "0.1.0"
     }
 
     compileOptions {
@@ -21,7 +21,7 @@ android {
 }
 
 dependencies {
-    compileOnly("io.github.libxposed:api:101.0.1")
+    compileOnly("io.github.libxposed:api:102.0.0")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.14.1")
 }

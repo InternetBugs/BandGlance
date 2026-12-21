@@ -39,19 +39,20 @@ final class GlanceChannel {
         context.sendBroadcast(intent, null, options.toBundle());
     }
 
-    static void registerHealth(Context app) {
+    static Runnable registerHealth(Context app) {
         ExecutorService worker = Executors.newSingleThreadExecutor();
         AtomicBoolean busy = new AtomicBoolean();
+        AtomicBoolean stopped = new AtomicBoolean();
         BroadcastReceiver receiver = new BroadcastReceiver() {
             @Override public void onReceive(Context context, Intent intent) {
-                if (!READ.equals(intent.getAction()) || !MILINK.equals(getSentFromPackage())
+                if (stopped.get() || !READ.equals(intent.getAction()) || !MILINK.equals(getSentFromPackage())
                         || !unlocked(app) || !busy.compareAndSet(false, true)) return;
                 long request = intent.getLongExtra(REQUEST_ID, 0);
                 PendingResult pending = goAsync();
                 worker.execute(() -> {
                     try {
                         Stats stats = FitnessDatabase.read(app);
-                        if (unlocked(app)) send(app, RESULT, MILINK, request, stats.pack());
+                        if (!stopped.get() && unlocked(app)) send(app, RESULT, MILINK, request, stats.pack());
                         Log.d(TAG, "Mi Fitness answered, fields=" + stats.size());
                     } catch (RuntimeException | LinkageError error) {
                         Log.w(TAG, "Read failed: " + error.getClass().getSimpleName());
@@ -64,5 +65,11 @@ final class GlanceChannel {
         };
         app.registerReceiver(receiver, new IntentFilter(READ), Context.RECEIVER_EXPORTED);
         Log.i(TAG, "Mi Fitness receiver ready");
+        return () -> {
+            if (stopped.compareAndSet(false, true)) {
+                app.unregisterReceiver(receiver);
+                worker.shutdown();
+            }
+        };
     }
 }

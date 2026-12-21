@@ -1,16 +1,24 @@
 package io.github.internetbugs.bandglance;
 
 import android.app.Application;
+import android.os.Handler;
+import android.os.Looper;
 import android.util.Log;
 import android.view.ViewGroup;
 
 import java.lang.reflect.Method;
+import java.lang.ref.WeakReference;
 
 import io.github.libxposed.api.XposedInterface;
 import io.github.libxposed.api.XposedModule;
 
 public final class BandGlanceModule extends XposedModule {
     private String process;
+    private ClassLoader hostLoader;
+    private volatile Application healthApp;
+    private volatile WeakReference<ViewGroup> latestCard = new WeakReference<>(null);
+    private volatile boolean retiring;
+    private Runnable stopHealth;
     private static final String CARD = "com.miui.circulate.world.watch.WatchControlView";
 
     @Override public void onModuleLoaded(ModuleLoadedParam param) {
@@ -19,22 +27,31 @@ public final class BandGlanceModule extends XposedModule {
 
     @Override public void onPackageReady(PackageReadyParam param) {
         if (!param.isFirstPackage()) return;
+        if (process == null || !process.startsWith(param.getPackageName() + ":")) return;
+        hostLoader = param.getClassLoader();
+        install();
+    }
+
+    private void install() {
         try {
-            if (GlanceChannel.HEALTH.equals(param.getPackageName())
-                    && (GlanceChannel.HEALTH + ":device").equals(process)) {
-                Class<?> app = param.getClassLoader().loadClass("com.xiaomi.fitness.FitnessApp");
+            if ((GlanceChannel.HEALTH + ":device").equals(process)) {
+                if (healthApp != null) {
+                    startHealth(healthApp);
+                    return;
+                }
+                Class<?> app = hostLoader.loadClass("com.xiaomi.fitness.FitnessApp");
                 hook(app.getDeclaredMethod("onCreate"))
+                        .setId("fitness-start")
                         .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
                         .intercept(chain -> {
                             Object result = chain.proceed();
-                            GlanceChannel.registerHealth((Application) chain.getThisObject());
+                            startHealth((Application) chain.getThisObject());
                             return result;
                         });
                 Log.i(GlanceChannel.TAG, "Mi Fitness device hook ready");
             }
-            if (GlanceChannel.MILINK.equals(param.getPackageName())
-                    && (GlanceChannel.MILINK + ":ui").equals(process)) {
-                Class<?> card = param.getClassLoader().loadClass(CARD);
+            if ((GlanceChannel.MILINK + ":ui").equals(process)) {
+                Class<?> card = hostLoader.loadClass(CARD);
                 watch(card.getDeclaredMethod("onAttachedToWindow"));
                 // Called again when the same panel is rebound to a different device.
                 for (Method method : card.getDeclaredMethods()) {
@@ -51,14 +68,51 @@ public final class BandGlanceModule extends XposedModule {
         }
     }
 
+    private void startHealth(Application app) {
+        if (retiring || stopHealth != null) return;
+        healthApp = app;
+        stopHealth = GlanceChannel.registerHealth(app);
+    }
+
     private void watch(Method method) {
-        hook(method).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
+        hook(method).setId("band-panel").setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
             Object result = chain.proceed();
             ViewGroup card = (ViewGroup) chain.getThisObject();
+            latestCard = new WeakReference<>(card);
             card.post(() -> {
-                if (card.isAttachedToWindow()) BandPanel.bind(card);
+                if (!retiring && card.isAttachedToWindow()) BandPanel.bind(card);
             });
             return result;
+        });
+    }
+
+    @Override public boolean onHotReloading(HotReloadingParam param) {
+        retiring = true;
+        // Keep only host/boot classes across class loaders. Queue cleanup before the new UI binds.
+        param.setSavedInstanceState(new Object[]{hostLoader, healthApp, latestCard.get()});
+        new Handler(Looper.getMainLooper()).post(() -> {
+            if (stopHealth != null) stopHealth.run();
+            BandPanel.removeAll();
+        });
+        return true;
+    }
+
+    @Override public void onHotReloaded(HotReloadedParam param) {
+        for (XposedInterface.HookHandle handle : param.getOldHookHandles()) handle.unhook();
+        process = param.getProcessName();
+        if (!(param.getSavedInstanceState() instanceof Object[] state) || state.length < 3) return;
+        hostLoader = (ClassLoader) state[0];
+        healthApp = (Application) state[1];
+        ViewGroup card = (ViewGroup) state[2];
+        if (hostLoader == null) return;
+        new Handler(Looper.getMainLooper()).post(() -> {
+            if (retiring) return;
+            install();
+            if (card != null && card.isAttachedToWindow()) {
+                latestCard = new WeakReference<>(card);
+                BandPanel.bind(card);
+            }
+            Log.i(GlanceChannel.TAG, "Hot reload complete in " + process);
         });
     }
 }
