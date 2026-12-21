@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">BandGlance</string>
+    <string name="module_description">在小米融合设备中心的手环卡片上查看运动与睡眠数据</string>
+</resources>
