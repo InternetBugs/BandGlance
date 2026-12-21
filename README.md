@@ -48,6 +48,8 @@
 
 ## 安装与使用
 
+BandGlance 仅作为 LSPosed 模块运行，没有独立界面和桌面图标。
+
 1. 安装 BandGlance APK（可从本仓库自行构建，或下载后续发布的 Release 安装包）。
 2. 在 LSPosed 管理器中启用 **BandGlance**，确认已勾选以下两项作用域：
    - **小米运动健康**（`com.mi.health`）
