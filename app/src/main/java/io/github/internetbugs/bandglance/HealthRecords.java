@@ -59,28 +59,28 @@ final class HealthRecords {
     }
 
     static int nightMinutes(LocalDate day, ZoneId zone, long start, long end, JSONObject row) {
-        long startMs = millis(start);
-        long endMs = millis(end);
+        long startMs = millis(row.optLong("bedtime", start));
+        long endMs = millis(row.optLong("wake_up_time", end));
         ZonedDateTime bedtime = Instant.ofEpochMilli(startMs).atZone(zone);
         long span = (endMs - startMs) / 60_000;
         if (!Instant.ofEpochMilli(endMs).atZone(zone).toLocalDate().equals(day)
-                || span <= 0 || span > 1440 || row.optBoolean("is_nap") || row.optInt("is_nap") == 1) {
+                || span <= 0 || span > 1440 || row.optBoolean("is_uncomplete")
+                || row.optBoolean("is_nap") || row.optInt("is_nap") == 1) {
             return -1;
         }
-        // Without an explicit main-sleep flag, require an overnight or early-morning start.
-        if (!row.optBoolean("is_main_sleep") && row.optInt("is_main_sleep") != 1
-                && (span < 180 || (bedtime.toLocalDate().equals(day) && bedtime.getHour() >= 9))) {
+        if (bedtime.toLocalDate().equals(day) && bedtime.getHour() >= 9) {
             return -1;
         }
-        int minutes = number(row, "sleep_duration", "sleepDuration", "duration");
-        if (minutes > span + 1) minutes /= 60;
-        if (minutes <= 0 || minutes > span + 1) {
-            int deep = number(row, "deep_sleep_time", "deepSleepTime");
-            int light = number(row, "shallow_sleep_time", "shallowSleepTime");
-            int rem = number(row, "rem_time", "remTime");
+        // Mi Fitness 3.62 uses duration for sleep minutes. sleep_duration means time to fall asleep.
+        int minutes = number(row, "duration", "sleepDuration");
+        if (minutes > span + 1 && minutes >= 180 * 60) minutes /= 60;
+        if (minutes <= 0) {
+            int deep = number(row, "sleep_deep_duration", "deep_sleep_time", "deepSleepTime");
+            int light = number(row, "sleep_light_duration", "shallow_sleep_time", "shallowSleepTime");
+            int rem = number(row, "sleep_rem_duration", "rem_time", "remTime");
             if (deep < 0 || light < 0) return -1;
             minutes = deep + light + Math.max(0, rem);
         }
-        return minutes > 0 && minutes <= span + 1 ? minutes : -1;
+        return minutes >= 180 && minutes <= span + 1 ? minutes : -1;
     }
 }

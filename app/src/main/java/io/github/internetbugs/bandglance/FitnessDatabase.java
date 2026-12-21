@@ -15,8 +15,6 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
-import java.util.ArrayList;
-import java.util.List;
 
 /** Runs on a worker in Mi Fitness. Only open a single, unambiguous account. */
 final class FitnessDatabase {
@@ -25,14 +23,15 @@ final class FitnessDatabase {
     static Stats read(Context context) {
         File root = context.getDatabasePath("fitness.db").getParentFile();
         Stats stats = new Stats(LocalDate.now());
-        List<File> folders = new ArrayList<>();
-        findAccounts(root, 2, folders);
-        if (folders.size() != 1) {
-            Log.d(TAG, "No unique fitness database, using home values");
+        File folder;
+        try {
+            folder = currentFolder(context.getClassLoader(), root);
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError error) {
+            Log.w(TAG, "Mi Fitness account unavailable (" + error.getClass().getSimpleName() + ")");
             return stats;
         }
-        File folder = folders.get(0);
-        for (String name : new String[]{"fitness_summary", "fitness_data", "fitness.db"}) {
+        if (folder == null) return stats;
+        for (String name : new String[]{"fitness_summary", "fitness_data"}) {
             File file = new File(folder, name);
             if (!file.isFile()) continue;
             try (SQLiteDatabase db = SQLiteDatabase.openDatabase(file.getPath(), null,
@@ -45,27 +44,35 @@ final class FitnessDatabase {
         return stats;
     }
 
-    private static void findAccounts(File dir, int depth, List<File> found) {
-        if (dir == null || found.size() > 1) return;
-        if (new File(dir, "fitness_data").isFile() || new File(dir, "fitness_summary").isFile()
-                || new File(dir, "fitness.db").isFile()) {
-            found.add(dir);
-        }
-        if (depth == 0) return;
-        File[] children = dir.listFiles(File::isDirectory);
-        if (children != null) {
-            for (File child : children) findAccounts(child, depth - 1, found);
-        }
+    private static File currentFolder(ClassLoader loader, File root) throws ReflectiveOperationException {
+        String account = currentValue(loader, "account.manager.AccountManager",
+                "account.extensions.AccountManagerExtKt", "getUserId");
+        String region = currentValue(loader, "login.export.RegionManager",
+                "login.export.RegionExtKt", "getCurrentRegion");
+        if (account == null || region == null || !account.matches("[a-zA-Z0-9_-]+")
+                || !region.matches("[a-zA-Z0-9_-]+")) return null;
+        return new File(new File(root, account), region);
+    }
+
+    private static String currentValue(ClassLoader loader, String type, String extension,
+                                       String getter) throws ReflectiveOperationException {
+        Class<?> manager = loader.loadClass("com.xiaomi.fitness." + type);
+        Object companion = manager.getField("Companion").get(null);
+        Object instance = loader.loadClass("com.xiaomi.fitness." + extension)
+                .getMethod("getInstance", companion.getClass()).invoke(null, companion);
+        return (String) manager.getMethod(getter).invoke(instance);
     }
 
     static void readTables(SQLiteDatabase db, Stats stats, ZoneId zone) {
         try (Cursor tables = db.rawQuery("SELECT name FROM sqlite_master WHERE type='table' "
-                + "AND name IN ('daily_report','sleep_segment','stand_record')", null)) {
+                + "AND name IN ('rainbow','daily_report','sleep_segment','stand_record') "
+                + "ORDER BY name", null)) {
             while (tables.moveToNext()) {
                 String table = tables.getString(0);
                 try {
                     switch (table) {
                         case "daily_report" -> readReport(db, stats, zone);
+                        case "rainbow" -> readRings(db, stats);
                         case "sleep_segment" -> readSleep(db, stats, zone);
                         case "stand_record" -> readCount(db, stats, zone);
                     }
@@ -73,6 +80,18 @@ final class FitnessDatabase {
                     Log.w(TAG, "Unsupported columns in " + table);
                 }
             }
+        }
+    }
+
+    private static void readRings(SQLiteDatabase db, Stats stats) {
+        // The key represents the local calendar date at midnight UTC, in seconds.
+        String day = Long.toString(stats.day.toEpochDay() * 86400);
+        try (Cursor rows = db.rawQuery("SELECT value FROM rainbow WHERE timeInZero=?", new String[]{day})) {
+            if (rows.moveToFirst() && !rows.isNull(0)) {
+                HealthRecords.activity(stats, new JSONObject(rows.getString(0)));
+            }
+        } catch (JSONException ignored) {
+            Log.w(TAG, "Unreadable daily activity report");
         }
     }
 
@@ -104,7 +123,6 @@ final class FitnessDatabase {
                 + "WHERE isDeleted=0 AND isComplete=1 ORDER BY endTime DESC LIMIT 16", null)) {
             while (rows.moveToNext()) {
                 long end = rows.getLong(1);
-                if (HealthRecords.millis(end) < stats.day.atStartOfDay(zone).toInstant().toEpochMilli()) break;
                 if (rows.isNull(2)) continue;
                 try {
                     int minutes = HealthRecords.nightMinutes(stats.day, zone, rows.getLong(0), end,

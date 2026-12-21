@@ -48,7 +48,7 @@ public class HealthDataTest {
     @Test public void longSleepUsesWakeDateAndExcludesNaps() throws Exception {
         long bedtime = midnight - 3600;
         long wake = midnight + 7 * 3600;
-        JSONObject row = new JSONObject().put("sleep_duration", 452);
+        JSONObject row = new JSONObject().put("sleep_duration", 11).put("duration", 452);
         assertEquals(452, HealthRecords.nightMinutes(day, zone, bedtime, wake, row));
         assertEquals(452, HealthRecords.nightMinutes(day, zone, bedtime * 1000, wake * 1000,
                 new JSONObject().put("duration", 452 * 60)));
@@ -56,6 +56,31 @@ public class HealthDataTest {
         assertEquals(-1, HealthRecords.nightMinutes(day, zone, midnight + 12 * 3600, midnight + 16 * 3600,
                 new JSONObject().put("duration", 225)));
         assertEquals(-1, HealthRecords.nightMinutes(day, zone, bedtime, wake, row.put("is_nap", true)));
+    }
+
+    @Test public void miFitness362UsesRingTypeAndActualWakeTime() {
+        try (SQLiteDatabase db = SQLiteDatabase.create(null)) {
+            db.execSQL("CREATE TABLE rainbow (timeInZero INTEGER PRIMARY KEY, value TEXT)");
+            db.execSQL("INSERT INTO rainbow VALUES (?,?)", new Object[]{day.toEpochDay() * 86400, """
+                    {"goal_items":[{"field":2,"achieved_value":286,"target_value":500},
+                      {"field":4,"achieved_value":14,"target_value":30},
+                      {"field":1,"achieved_value":2629,"target_value":6000}],
+                     "stand_goal":{"field":3,"achieved_value":4,"target_value":12}}
+                    """});
+            db.execSQL("CREATE TABLE sleep_segment (time INTEGER, endTime INTEGER, isDeleted INTEGER, isComplete INTEGER, value TEXT)");
+            long wake = midnight + 7 * 3600;
+            db.execSQL("INSERT INTO sleep_segment VALUES (?,?,0,1,?)", new Object[]{wake, wake + 60,
+                    "{\"bedtime\":" + (midnight - 3600) + ",\"wake_up_time\":" + wake
+                            + ",\"duration\":452,\"sleep_duration\":12}"});
+            Stats stats = new Stats(day);
+            FitnessDatabase.readTables(db, stats, zone);
+            assertEquals(2629, stats.get(STEPS));
+            assertEquals(6000, stats.get(STEP_GOAL));
+            assertEquals(500, stats.get(CALORIE_GOAL));
+            assertEquals(14, stats.get(MINUTES));
+            assertEquals(4, stats.get(COUNT));
+            assertEquals(452, stats.get(SLEEP));
+        }
     }
 
     @Test public void readOnlySummaryAndSegmentsIgnoreOldOrIncompleteRecords() {
