@@ -25,8 +25,8 @@ final class Stats {
         return values.getOrDefault(field, -1);
     }
 
-    void overlay(Stats other) {
-        if (day.equals(other.day)) values.putAll(other.values);
+    int size() {
+        return values.size();
     }
 
     Bundle pack() {
