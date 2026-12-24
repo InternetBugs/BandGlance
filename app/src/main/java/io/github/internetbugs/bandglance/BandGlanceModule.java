@@ -8,10 +8,15 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
+import android.view.View;
 import android.view.ViewGroup;
 
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Method;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Set;
+import java.util.WeakHashMap;
 
 import io.github.libxposed.api.XposedInterface;
 import io.github.libxposed.api.XposedModule;
@@ -22,8 +27,19 @@ public final class BandGlanceModule extends XposedModule {
     private volatile Application healthApp;
     private volatile WeakReference<ViewGroup> latestCard = new WeakReference<>(null);
     private volatile boolean retiring;
+    private volatile boolean needsAttachListener;
     private Runnable stopHealth;
+    private final Set<ViewGroup> watchedCards = Collections.newSetFromMap(new WeakHashMap<>());
+    private final View.OnAttachStateChangeListener attachWatcher = new View.OnAttachStateChangeListener() {
+        @Override public void onViewAttachedToWindow(View view) {
+            if (!retiring && view instanceof ViewGroup card) scheduleBind(card);
+        }
+
+        @Override public void onViewDetachedFromWindow(View view) {
+        }
+    };
     private static final String CARD = "com.miui.circulate.world.watch.WatchControlView";
+    private static final String MAIN_CARD = "com.miui.circulate.world.sticker.MainCardView";
     private static final String INTENT_HELPER = "com.mi.health.router.business.IntentHelper";
     private static final String HEALTH_UTIL = "com.xiaomi.fitness.util.HealthUtil";
     private static final String APP_UTIL = "com.xiaomi.fitness.common.utils.AppUtil";
@@ -81,14 +97,34 @@ public final class BandGlanceModule extends XposedModule {
             }
             if ((GlanceChannel.MILINK + ":ui").equals(process)) {
                 Class<?> card = hostLoader.loadClass(CARD);
-                watch(card.getDeclaredMethod("onAttachedToWindow"));
+                int triggers = 0;
+                try {
+                    watch(card.getDeclaredMethod("onAttachedToWindow"));
+                    needsAttachListener = false;
+                    triggers++;
+                } catch (NoSuchMethodException ignored) {
+                    // MiLink 17.x (HyperOS 3) does not override View.onAttachedToWindow on WatchControlView.
+                    needsAttachListener = true;
+                    try {
+                        watchAttach(card.getDeclaredMethod("onFinishInflate"));
+                        triggers++;
+                    } catch (NoSuchMethodException alsoIgnored) {
+                    }
+                }
                 // Called again when the same panel is rebound to a different device.
                 for (Method method : card.getDeclaredMethods()) {
                     Class<?>[] args = method.getParameterTypes();
                     if (args.length == 6 && args[0].getName().equals("com.miui.circulate.api.service.CirculateDeviceInfo")
                             && args[1] == String.class && args[3] == boolean.class) {
                         watch(method);
+                        triggers++;
+                    } else if (needsAttachListener && args.length == 1 && args[0].getName().equals(MAIN_CARD)) {
+                        watchAttach(method);
+                        triggers++;
                     }
+                }
+                if (triggers == 0) {
+                    throw new NoSuchMethodException(CARD + ".onAttachedToWindow");
                 }
                 try {
                     hook(card.getDeclaredMethod("getPanelPortHeight"))
@@ -143,11 +179,45 @@ public final class BandGlanceModule extends XposedModule {
         hook(method).setId("band-panel").setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
             Object result = chain.proceed();
             ViewGroup card = (ViewGroup) chain.getThisObject();
-            latestCard = new WeakReference<>(card);
-            card.post(() -> {
-                if (!retiring && card.isAttachedToWindow()) BandPanel.bind(card, hostLoader);
-            });
+            if (needsAttachListener) observeAttach(card);
+            scheduleBind(card);
             return result;
+        });
+    }
+
+    private void watchAttach(Method method) {
+        hook(method).setId("band-attach").setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
+            Object result = chain.proceed();
+            ViewGroup card = (ViewGroup) chain.getThisObject();
+            observeAttach(card);
+            if (card.isAttachedToWindow()) scheduleBind(card);
+            return result;
+        });
+    }
+
+    private void observeAttach(ViewGroup card) {
+        if (retiring || card == null) return;
+        synchronized (watchedCards) {
+            if (!watchedCards.add(card)) return;
+        }
+        card.addOnAttachStateChangeListener(attachWatcher);
+    }
+
+    private void clearAttachWatchers() {
+        ArrayList<ViewGroup> snapshot;
+        synchronized (watchedCards) {
+            snapshot = new ArrayList<>(watchedCards);
+            watchedCards.clear();
+        }
+        for (ViewGroup card : snapshot) {
+            card.removeOnAttachStateChangeListener(attachWatcher);
+        }
+    }
+
+    private void scheduleBind(ViewGroup card) {
+        latestCard = new WeakReference<>(card);
+        card.post(() -> {
+            if (!retiring && card.isAttachedToWindow()) BandPanel.bind(card, hostLoader);
         });
     }
 
@@ -157,6 +227,7 @@ public final class BandGlanceModule extends XposedModule {
         param.setSavedInstanceState(new Object[]{hostLoader, healthApp, latestCard.get()});
         new Handler(Looper.getMainLooper()).post(() -> {
             if (stopHealth != null) stopHealth.run();
+            clearAttachWatchers();
             BandPanel.removeAll();
         });
         return true;
@@ -173,9 +244,12 @@ public final class BandGlanceModule extends XposedModule {
         new Handler(Looper.getMainLooper()).post(() -> {
             if (retiring) return;
             install();
-            if (card != null && card.isAttachedToWindow()) {
-                latestCard = new WeakReference<>(card);
-                BandPanel.bind(card, hostLoader);
+            if (card != null) {
+                if (needsAttachListener) observeAttach(card);
+                if (card.isAttachedToWindow()) {
+                    latestCard = new WeakReference<>(card);
+                    BandPanel.bind(card, hostLoader);
+                }
             }
             Log.i(GlanceChannel.TAG, "Hot reload complete in " + process);
         });
