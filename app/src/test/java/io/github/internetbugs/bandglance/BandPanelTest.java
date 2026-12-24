@@ -5,10 +5,14 @@ import static org.robolectric.Shadows.shadowOf;
 
 import android.app.Activity;
 import android.app.KeyguardManager;
+import android.content.Context;
 import android.content.Intent;
 import android.view.View;
+import android.widget.Button;
+import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.TextView;
 
 import org.junit.After;
 import org.junit.Before;
@@ -147,5 +151,98 @@ public class BandPanelTest {
         assertNull(panel.metricsView().getParent());
         assertSame(root, ringing.getParent());
         assertEquals(180, image.getLayoutParams().height);
+    }
+
+    @Test public void hyperOs3HorizontalHeaderKeepsIconSquareShiftsRingingMarginAndSyncsCardHeight() {
+        FrameLayout hostWindow = new FrameLayout(activity);
+        LinearLayout watchCard = new LinearLayout(activity);
+        watchCard.setOrientation(LinearLayout.VERTICAL);
+
+        LinearLayout deviceContainer = new LinearLayout(activity);
+        deviceContainer.setOrientation(LinearLayout.HORIZONTAL);
+        ImageView bandIcon = new ImageView(activity);
+        deviceContainer.addView(bandIcon, new LinearLayout.LayoutParams(70, 70));
+        TextView bandName = new TextView(activity);
+        bandName.setText("Xiaomi Smart Band 10");
+        deviceContainer.addView(bandName);
+        watchCard.addView(deviceContainer);
+
+        LinearLayout synergyRinging = new LinearLayout(activity);
+        LinearLayout.LayoutParams ringingLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 72);
+        ringingLp.topMargin = 15;
+        watchCard.addView(synergyRinging, ringingLp);
+
+        Button moreBtn = new Button(activity);
+        watchCard.addView(moreBtn, new LinearLayout.LayoutParams(280, 50));
+
+        hostWindow.addView(watchCard, new FrameLayout.LayoutParams(324, 266));
+        activity.setContentView(hostWindow);
+
+        BandPanel panel = new BandPanel(watchCard, bandIcon, deviceContainer, synergyRinging, null);
+        MetricsView metrics = panel.metricsView();
+
+        // Metrics mount inside WatchControlView above ringing_view, not inside the horizontal header.
+        assertSame(watchCard, metrics.getParent());
+        assertEquals(watchCard.indexOfChild(synergyRinging) - 1, watchCard.indexOfChild(metrics));
+        // Compact 70x70 band icon is never squashed vertically.
+        assertEquals(70, bandIcon.getLayoutParams().height);
+        assertEquals(70, bandIcon.getLayoutParams().width);
+        // Native 15px topMargin moves above MetricsView so inter-card gap to Find Band stays uniform.
+        assertEquals(15, ((LinearLayout.LayoutParams) metrics.getLayoutParams()).topMargin);
+        assertEquals(0, ((LinearLayout.LayoutParams) synergyRinging.getLayoutParams()).topMargin);
+        // Card height dynamically expands from 266 base height by 5*68 + 5*8 = 380px (density=1) and shrinks back when locked.
+        assertEquals(266 + 5 * 68 + 5 * 8, watchCard.getLayoutParams().height);
+        int expandedHeight = watchCard.getLayoutParams().height;
+
+        shadowOf(keyguard).setKeyguardLocked(true);
+        panel.onReceive(activity, new Intent(Intent.ACTION_SCREEN_OFF));
+        assertEquals(View.GONE, metrics.getVisibility());
+        assertEquals(15, ((LinearLayout.LayoutParams) synergyRinging.getLayoutParams()).topMargin);
+        assertEquals(266, watchCard.getLayoutParams().height);
+
+        shadowOf(keyguard).setKeyguardLocked(false);
+        panel.onReceive(activity, new Intent(Intent.ACTION_USER_PRESENT));
+        assertEquals(View.VISIBLE, metrics.getVisibility());
+        assertEquals(0, ((LinearLayout.LayoutParams) synergyRinging.getLayoutParams()).topMargin);
+        assertEquals(expandedHeight, watchCard.getLayoutParams().height);
+
+        BandPanel.removeAll();
+        assertNull(metrics.getParent());
+        assertEquals(15, ((LinearLayout.LayoutParams) synergyRinging.getLayoutParams()).topMargin);
+        assertEquals(266, watchCard.getLayoutParams().height);
+    }
+
+    @Test public void closeCardSupportsBothZeroArgAndBooleanCloseSignaturesAndSkipsListFieldA() {
+        class LegacyMainCard {
+            boolean closedWithExit;
+            @SuppressWarnings("unused") void p(boolean needExitApp) {
+                closedWithExit = needExitApp;
+            }
+        }
+        class HyperOs4MainCard {
+            boolean closed;
+            @SuppressWarnings("unused") void p() {
+                closed = true;
+            }
+        }
+        class HyperOs3WatchCard extends LinearLayout {
+            @SuppressWarnings("unused") final java.util.List<Integer> A = java.util.List.of(1, 2);
+            HyperOs3WatchCard(Context ctx) {
+                super(ctx);
+            }
+        }
+
+        // In MiLink 17.x, WatchControlView.A is a List<Integer>; findMainCard must not return that List.
+        HyperOs3WatchCard cardWithListA = new HyperOs3WatchCard(activity);
+        assertNull(BandPanel.findMainCard(cardWithListA));
+
+        LegacyMainCard os3Main = new LegacyMainCard();
+        assertTrue(BandPanel.closeCard(os3Main));
+        assertTrue(os3Main.closedWithExit);
+
+        HyperOs4MainCard os4Main = new HyperOs4MainCard();
+        assertTrue(BandPanel.closeCard(os4Main));
+        assertTrue(os4Main.closed);
     }
 }
